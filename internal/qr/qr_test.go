@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"strings"
 	"testing"
 	"time"
+
+	"yyb_go/internal/protocol"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -87,5 +91,103 @@ func TestPollQRCodeTreatsLongPollDeadlineAsPending(t *testing.T) {
 	}
 	if result.Status != "pending" {
 		t.Fatalf("status = %q, want pending", result.Status)
+	}
+}
+
+func TestAppstoreLoginBufferRetrySkipsCompletedOAuthExchange(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var oauthRequests, ticketRequests int
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		header := make(http.Header)
+		body := ""
+		status := http.StatusOK
+		switch req.URL.Path {
+		case "/pc_yyb/pcyyb_oauth":
+			oauthRequests++
+			if oauthRequests == 1 {
+				header.Add("Set-Cookie", "openid=test-openid; Path=/; Secure")
+				header.Add("Set-Cookie", "accesstoken=test-access; Path=/; Secure")
+			} else {
+				status = http.StatusBadRequest
+				header.Add("Set-Cookie", "openid=; Path=/; Max-Age=0; Secure")
+				header.Add("Set-Cookie", "accesstoken=; Path=/; Max-Age=0; Secure")
+			}
+		case "/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth":
+			ticketRequests++
+			cookie, err := req.Cookie("accesstoken")
+			if err != nil || cookie.Value != "test-access" {
+				t.Fatal("ticket request is missing the credential issued by the callback")
+			}
+			if ticketRequests == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			body = `{"code":0,"ext_info":{"list_s":{"login_buffer":{"value":["test-login-buffer"]}}}}`
+		default:
+			t.Fatalf("unexpected request path: %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
+	client := &Client{
+		loginBuffers: protocol.NewLoginBufferClientWithHTTPClient(&http.Client{Transport: transport}, time.Second),
+	}
+	session := &Session{
+		Product:       "appstore",
+		AuthorizeCode: "test-oauth-code",
+		Status:        "authorized",
+		HTTPClient:    &http.Client{Jar: jar, Transport: transport},
+		Jar:           jar,
+	}
+
+	if _, err := client.GetLoginBuffer(context.Background(), session); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first ticket attempt error = %v, want a timeout", err)
+	}
+	result, err := client.GetLoginBuffer(context.Background(), session)
+	if err != nil {
+		t.Fatalf("ticket retry failed: %v", err)
+	}
+	if result.LoginBuffer != "test-login-buffer" || result.Credentials.OpenID != "test-openid" || session.Status != "confirmed" {
+		t.Fatal("ticket retry did not confirm the authorized session")
+	}
+	if oauthRequests != 1 || ticketRequests != 2 {
+		t.Fatalf("OAuth requests = %d, ticket requests = %d; want 1 and 2", oauthRequests, ticketRequests)
+	}
+}
+
+func TestAppstoreMissingCookiesReportsCallbackStatus(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const privateCode = "synthetic-private-code"
+	const privateBody = "synthetic-private-body"
+	session := &Session{
+		Product:       "appstore",
+		AuthorizeCode: privateCode,
+		Status:        "authorized",
+		Jar:           jar,
+		HTTPClient: &http.Client{
+			Jar: jar,
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Body:       io.NopCloser(strings.NewReader(privateBody)),
+					Request:    req,
+				}, nil
+			}),
+		},
+	}
+	_, err = (&Client{}).GetLoginBuffer(context.Background(), session)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("callback error = %v, want HTTP 403", err)
+	}
+	if strings.Contains(err.Error(), privateCode) || strings.Contains(err.Error(), privateBody) {
+		t.Fatal("callback error exposed private data")
+	}
+	if session.Credentials != nil || session.Status != "authorized" {
+		t.Fatal("callback without required credentials was confirmed")
 	}
 }

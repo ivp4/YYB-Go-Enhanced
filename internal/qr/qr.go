@@ -421,34 +421,37 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 		sess.Status = "confirmed"
 		return protocol.LoginBufferResult{LoginBuffer: buffer, Credentials: *sess.Credentials}, nil
 	}
-	cb := callbackURL + "?" + url.Values{
-		"login_type": {"WX"},
-		"code":       {sess.AuthorizeCode},
-		"state":      {"web"},
-	}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cb, nil)
+	if sess.Credentials == nil {
+		cb := callbackURL + "?" + url.Values{
+			"login_type": {"WX"},
+			"code":       {sess.AuthorizeCode},
+			"state":      {"web"},
+		}.Encode()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cb, nil)
+		if err != nil {
+			return protocol.LoginBufferResult{}, err
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		resp, err := sess.HTTPClient.Do(req)
+		if err != nil {
+			return protocol.LoginBufferResult{}, err
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		creds, err := credentialsFromJar(sess.Jar, cb)
+		if err != nil {
+			return protocol.LoginBufferResult{}, fmt.Errorf("%w (HTTP %d)", err, resp.StatusCode)
+		}
+		// Ticket retrieval can be retried without exchanging the single-use OAuth code again.
+		sess.Credentials = &creds
+	}
+	lb, err := c.loginBuffers.FetchLoginBuffer(ctx, *sess.Credentials)
 	if err != nil {
 		return protocol.LoginBufferResult{}, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := sess.HTTPClient.Do(req)
-	if err != nil {
-		return protocol.LoginBufferResult{}, err
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	creds, err := credentialsFromJar(sess.Jar, cb)
-	if err != nil {
-		return protocol.LoginBufferResult{}, err
-	}
-	lb, err := c.loginBuffers.FetchLoginBuffer(ctx, creds)
-	if err != nil {
-		return protocol.LoginBufferResult{}, err
-	}
-	sess.Credentials = &creds
 	sess.LoginBuffer = lb
 	sess.Status = "confirmed"
-	return protocol.LoginBufferResult{LoginBuffer: lb, Credentials: creds}, nil
+	return protocol.LoginBufferResult{LoginBuffer: lb, Credentials: *sess.Credentials}, nil
 }
 
 func (c *Client) GetLoginBufferFromCode(ctx context.Context, code string) (protocol.LoginBufferResult, error) {
