@@ -75,7 +75,7 @@ const path = require('node:path');
     await page.selectOption('#scanProduct','appstore');
     await page.getByRole('button',{name:'确认切换',exact:true}).click();
     await page.waitForFunction(()=>sid==='link-2');
-    assert.deepEqual(linkBodies.at(-1),{product:'appstore',confirm_switch:true});
+    assert.deepEqual(linkBodies.at(-1),{product:'appstore',confirm_switch:true,region:null});
     for(const width of [1440,390,320]){
       await page.setViewportSize({width,height:1000});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,`update overflow ${width}`);

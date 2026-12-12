@@ -2,6 +2,7 @@ package qr
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,60 @@ import (
 	"log"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"yyb_go/internal/protocol"
 )
+
+// Exercise the real client transport, including response.Request and automatic
+// decompression. All HTTP traffic stays on an ephemeral loopback test server.
+func TestAppstoreDenialOverTLS(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		http2     bool
+		wantMajor int
+	}{
+		{"http1", false, 1},
+		{"http2", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(http.StatusForbidden)
+				z := gzip.NewWriter(w)
+				_, _ = io.WriteString(z, `{"code":-107,"msg":"RC_NO_AUTH_ERR","user_info":null,"ext_info":null}`)
+				_ = z.Close()
+			}))
+			server.EnableHTTP2 = tc.http2
+			server.StartTLS()
+			defer server.Close()
+			transport, err := protocol.NewHTTPTransport("", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer transport.CloseIdleConnections()
+			transport.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+			endpoint, err := url.Parse(server.URL + "/pc_yyb/pcyyb_oauth")
+			if err != nil {
+				t.Fatal(err)
+			}
+			trace := &appstoreOAuthTrace{transport: transport, callbackHost: endpoint.Host, callbackPath: endpoint.Path}
+			client := &http.Client{Transport: trace}
+			resp, err := client.Get(endpoint.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := trace.finish(resp, &AppstoreOAuthCallbackError{})
+			if resp.ProtoMajor != tc.wantMajor || got == nil || got.UpstreamCode != -107 || got.StatusCode != 403 {
+				t.Fatalf("unexpected response for %s: %+v", resp.Proto, got)
+			}
+		})
+	}
+}
 
 func TestAppstoreDenialOnlyReportsKnownError(t *testing.T) {
 	const refusal = `{"code":-107,"msg":"RC_NO_AUTH_ERR","user_info":null,"ext_info":null}`
