@@ -28,6 +28,7 @@ window.AccountLinkMulti = (() => {
     await cancel(card);
     if (closed || finishing) return;
     const generation = card.generation;
+    card.confirmationStopped = false;
     card.controller = new AbortController(); card.button.disabled = true; card.qr.textContent = '正在生成二维码…'; message(card, '请使用原微信扫码'); card.attempts = 0;
     try {
       const result = await api('/qr', {method:'POST',body:JSON.stringify({product:card.product,region}),signal:card.controller.signal});
@@ -67,7 +68,9 @@ window.AccountLinkMulti = (() => {
         card.qr.textContent = '✓ 微信已授权，无需重新扫码'; message(card, error.message);
         card.identityButton.hidden = false; card.root.dataset.state = 'identity-confirmation';
       }
-      retry = (error.status === 409 && error.message.startsWith('buffer not ready') || error.status === 502) && card.attempts < 12;
+      card.confirmationStopped = error.data?.retryable === false;
+      retry = !card.confirmationStopped && card.attempts < 12
+        && ((error.status === 409 && error.message.startsWith('buffer not ready')) || error.status === 502);
       // A lost confirmation response is safe to retry: the server caches its result.
       if (!error.status && card.attempts > 0 && card.attempts < 12) retry = true;
       if (error.status === 410) expire(error.message);
@@ -119,7 +122,7 @@ window.AccountLinkMulti = (() => {
       finishing = true; progress(); toggle.disabled = true; select.disabled = true;
       try { await api('/finish',{method:'POST',body:'{}'}); stop(); onFinish(); setState('授权完成，链接已关闭，请关闭此标签页','ok'); }
       catch (error) { setState(error.message,'error'); if (error.status === 410) stop(); }
-      finally { finishing = false; toggle.disabled = closed; select.disabled = closed; progress(); if (!closed) for (const card of cards) if (card.sid && !card.saved) {clearTimeout(card.timer); card.timer = setTimeout(() => poll(card,card.generation),1500);} }
+      finally { finishing = false; toggle.disabled = closed; select.disabled = closed; progress(); if (!closed) for (const card of cards) if (card.sid && !card.saved && !card.confirmationStopped) {clearTimeout(card.timer); card.timer = setTimeout(() => poll(card,card.generation),1500);} }
     };
     footer.append(count,finish); host.append(toolbar,grid,footer);
     const change = async () => { toggle.disabled = true; select.disabled = true; try { await render(); } finally { toggle.disabled = closed; select.disabled = closed; } };

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -164,30 +166,129 @@ func TestAppstoreMissingCookiesReportsCallbackStatus(t *testing.T) {
 	}
 	const privateCode = "synthetic-private-code"
 	const privateBody = "synthetic-private-body"
+	callbackRequests := 0
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/pc_yyb/pcyyb_oauth" {
+			t.Fatalf("refused callback was followed by an unexpected request to %s", req.URL.Path)
+		}
+		callbackRequests++
+		status := http.StatusForbidden
+		if callbackRequests > 1 {
+			status = http.StatusBadRequest
+		}
+		return &http.Response{
+			StatusCode: status,
+			Body:       io.NopCloser(strings.NewReader(privateBody)),
+			Request:    req,
+		}, nil
+	})
 	session := &Session{
 		Product:       "appstore",
 		AuthorizeCode: privateCode,
 		Status:        "authorized",
 		Jar:           jar,
-		HTTPClient: &http.Client{
-			Jar: jar,
-			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				return &http.Response{
-					StatusCode: http.StatusForbidden,
-					Body:       io.NopCloser(strings.NewReader(privateBody)),
-					Request:    req,
-				}, nil
-			}),
-		},
+		HTTPClient:    &http.Client{Jar: jar, Transport: transport},
 	}
-	_, err = (&Client{}).GetLoginBuffer(context.Background(), session)
+	client := &Client{
+		loginBuffers: protocol.NewLoginBufferClientWithHTTPClient(&http.Client{Transport: transport}, time.Second),
+	}
+	_, err = client.GetLoginBuffer(context.Background(), session)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
 		t.Fatalf("callback error = %v, want HTTP 403", err)
 	}
 	if strings.Contains(err.Error(), privateCode) || strings.Contains(err.Error(), privateBody) {
 		t.Fatal("callback error exposed private data")
 	}
-	if session.Credentials != nil || session.Status != "authorized" {
+	_, retryErr := client.GetLoginBuffer(context.Background(), session)
+	if retryErr == nil || retryErr.Error() != err.Error() {
+		t.Errorf("repeated confirmation error = %v, want original callback error %v", retryErr, err)
+	}
+	if callbackRequests != 1 {
+		t.Errorf("callback requests = %d, want 1", callbackRequests)
+	}
+	if session.Credentials != nil || session.LoginBuffer != "" || session.Status != "authorized" {
 		t.Fatal("callback without required credentials was confirmed")
+	}
+}
+
+func TestAppstoreCallbackTraceRedactsRedirectAndCookieValues(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const privateCode = "synthetic-oauth-code"
+	const privateBody = "synthetic-forbidden-body"
+	const redirectURL = "https://oauth-result.example.test/denied?detail=synthetic-redirect-query"
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.URL.Host == "yybadaccess.3g.qq.com" && req.URL.Path == "/pc_yyb/pcyyb_oauth":
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header: http.Header{
+					"Location": {redirectURL},
+					"Set-Cookie": {
+						"openid=synthetic-openid-value; Domain=.3g.qq.com; Path=/pc_yyb/; Secure",
+						"accesstoken=synthetic-token-value; Path=/private-cookie-scope; Secure",
+						"private-session-cookie=synthetic-other-cookie-value; Path=/; Secure",
+					},
+				},
+				Body:    http.NoBody,
+				Request: req,
+			}, nil
+		case req.URL.String() == redirectURL:
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader(privateBody)),
+				Request:    req,
+			}, nil
+		default:
+			t.Fatalf("unexpected callback request path %q", req.URL.Path)
+			return nil, nil
+		}
+	})
+	session := &Session{
+		Product:       "appstore",
+		AuthorizeCode: privateCode,
+		Status:        "authorized",
+		Jar:           jar,
+		HTTPClient:    &http.Client{Jar: jar, Transport: transport},
+	}
+
+	_, err = (&Client{}).GetLoginBuffer(context.Background(), session)
+	var callbackErr *AppstoreOAuthCallbackError
+	if !errors.As(err, &callbackErr) {
+		t.Fatalf("callback error = %v, want AppstoreOAuthCallbackError", err)
+	}
+	if callbackErr.StatusCode != http.StatusForbidden || !callbackErr.OpenIDPresent || callbackErr.AccessTokenPresent {
+		t.Fatalf("callback diagnostics = %+v, want HTTP 403 with OpenID only", callbackErr)
+	}
+	wantResponses := []appstoreOAuthHop{
+		{
+			StatusCode:     http.StatusFound,
+			CallbackOrigin: true,
+			CookieHeaders:  3,
+			Cookies: []appstoreOAuthCookie{
+				{Name: "openid", Domain: "3g.qq.com", Path: "/pc_yyb/"},
+				{Name: "accesstoken", Path: "other"},
+			},
+		},
+		{StatusCode: http.StatusForbidden},
+	}
+	if !reflect.DeepEqual(callbackErr.Responses, wantResponses) {
+		t.Fatalf("callback trace = %+v, want %+v", callbackErr.Responses, wantResponses)
+	}
+
+	encoded, err := json.Marshal(callbackErr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{
+		privateCode, privateBody, "synthetic-redirect-query", "oauth-result.example.test",
+		"synthetic-openid-value", "synthetic-token-value", "synthetic-other-cookie-value",
+		"private-cookie-scope", "private-session-cookie",
+	} {
+		if bytes.Contains(encoded, []byte(private)) {
+			t.Error("callback trace exposed private metadata")
+		}
 	}
 }

@@ -3,17 +3,36 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
 	"yyb_go/internal/pcmgr"
 	"yyb_go/internal/protocol"
+	"yyb_go/internal/qr"
 )
 
 const (
 	loginBufferRetryWindow = 8 * time.Second
 	loginBufferRetryEvery  = 500 * time.Millisecond
 )
+
+func writeLoginBufferNotReady(w http.ResponseWriter, err error, scanOnly bool) {
+	message := "buffer not ready: " + err.Error()
+	if scanOnly {
+		message = "buffer not ready: 地区代理授权尚未完成"
+	}
+	var callback *qr.AppstoreOAuthCallbackError
+	if !errors.As(err, &callback) {
+		writeError(w, http.StatusConflict, message)
+		return
+	}
+	writeRawJSON(w, http.StatusConflict, apiEnvelope{
+		Code: http.StatusConflict,
+		Msg:  message,
+		Data: map[string]any{"retryable": !callback.Denied(), "oauth_callback": callback},
+	})
+}
 
 // getLoginBufferWithRetry absorbs the short delay between WeChat reporting an
 // authorized QR code and the login-buffer endpoint becoming readable. The

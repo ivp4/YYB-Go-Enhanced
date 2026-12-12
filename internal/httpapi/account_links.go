@@ -723,11 +723,7 @@ func (a *App) confirmAccountLinkQR(w http.ResponseWriter, r *http.Request, token
 	}
 	result, err := a.getLoginBufferWithRetry(r.Context(), login)
 	if err != nil {
-		if login.ProxyIn.ScanOnly {
-			writeError(w, http.StatusConflict, "buffer not ready: 地区代理授权尚未完成")
-			return
-		}
-		writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
+		writeLoginBufferNotReady(w, err, login.ProxyIn.ScanOnly)
 		return
 	}
 	login.mu.Lock()

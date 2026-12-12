@@ -767,7 +767,7 @@ func (a *App) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := a.getLoginBufferWithRetry(r.Context(), login)
 		if err != nil {
-			writeError(w, http.StatusConflict, "buffer not ready: "+err.Error())
+			writeLoginBufferNotReady(w, err, false)
 			return
 		}
 		// A refresh/cancel may have removed this session while the OAuth

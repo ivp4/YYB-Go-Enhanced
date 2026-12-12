@@ -422,6 +422,9 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 		return protocol.LoginBufferResult{LoginBuffer: buffer, Credentials: *sess.Credentials}, nil
 	}
 	if sess.Credentials == nil {
+		if sess.authError != nil {
+			return protocol.LoginBufferResult{}, sess.authError
+		}
 		cb := callbackURL + "?" + url.Values{
 			"login_type": {"WX"},
 			"code":       {sess.AuthorizeCode},
@@ -432,15 +435,27 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 			return protocol.LoginBufferResult{}, err
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0")
-		resp, err := sess.HTTPClient.Do(req)
+		client := *sess.HTTPClient
+		transport := client.Transport
+		if transport == nil {
+			transport = http.DefaultTransport
+		}
+		trace := &appstoreOAuthTrace{transport: transport, callbackHost: req.URL.Host, callbackPath: req.URL.Path}
+		client.Transport = trace
+		resp, err := client.Do(req)
 		if err != nil {
 			return protocol.LoginBufferResult{}, err
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
-		creds, err := credentialsFromJar(sess.Jar, cb)
-		if err != nil {
-			return protocol.LoginBufferResult{}, fmt.Errorf("%w (HTTP %d)", err, resp.StatusCode)
+		creds, missing := credentialsFromJar(sess.Jar, req.URL)
+		trace.report(resp.StatusCode, missing)
+		if missing != nil {
+			if missing.Denied() {
+				// Keep the first denial for this single-use authorization code.
+				sess.authError = missing
+			}
+			return protocol.LoginBufferResult{}, missing
 		}
 		// Ticket retrieval can be retried without exchanging the single-use OAuth code again.
 		sess.Credentials = &creds
@@ -517,14 +532,9 @@ func parsePoll(text string) (*int, string) {
 	return out, code
 }
 
-func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBufferCredentials, error) {
-	u, _ := url.Parse(rawURL)
-	var cookies []*http.Cookie
-	if u != nil {
-		cookies = append(cookies, jar.Cookies(u)...)
-	}
-	hostURL, _ := url.Parse("https://yybadaccess.3g.qq.com/")
-	cookies = append(cookies, jar.Cookies(hostURL)...)
+func credentialsFromJar(jar http.CookieJar, callback *url.URL) (protocol.LoginBufferCredentials, *AppstoreOAuthCallbackError) {
+	hostURL := &url.URL{Scheme: callback.Scheme, Host: callback.Host, Path: "/"}
+	cookies := append(jar.Cookies(callback), jar.Cookies(hostURL)...)
 	values := map[string]string{}
 	for _, ck := range cookies {
 		values[ck.Name] = ck.Value
@@ -532,7 +542,10 @@ func credentialsFromJar(jar http.CookieJar, rawURL string) (protocol.LoginBuffer
 	openid := values["openid"]
 	accessToken := values["accesstoken"]
 	if openid == "" || accessToken == "" {
-		return protocol.LoginBufferCredentials{}, fmt.Errorf("OAuth callback did not set required cookies")
+		return protocol.LoginBufferCredentials{}, &AppstoreOAuthCallbackError{
+			OpenIDPresent:      openid != "",
+			AccessTokenPresent: accessToken != "",
+		}
 	}
 	expiresIn := int64(7200)
 	if values["expires_in"] != "" {

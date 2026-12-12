@@ -208,7 +208,7 @@
         onConfirmed(account);
       } catch (error) {
         if (sid !== this.sid || gen !== this.gen) return;
-        if ((error.status === 409 || error.status === 502) && attempt < CONFIRM_RETRIES) {
+        if ((error.status === 409 || error.status === 502) && error.data?.retryable !== false && attempt < CONFIRM_RETRIES) {
           this.state('saving', '授权已确认，正在自动完成账号保存');
           setTimeout(() => this.confirm(sid, gen, attempt + 1), 1500);
           return;
