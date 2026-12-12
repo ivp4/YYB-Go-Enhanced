@@ -79,7 +79,7 @@ VERSION=0.2.17 VERSION_CODE=2017 bash ./scripts/build-magisk.sh arm64
 - 包含二进制、`resource/`、`.env.example` 和 README 的完整归档；
 - 汇总所有产物 SHA256 的 `checksums.txt`。
 
-独立二进制未显式指定 `-resource-root` 时，会把内嵌页面恢复到 `resource/.web-assets/v<版本>`。替换程序后使用新的版本目录，不会继续加载上一版本的页面；数据库、头像和二维码仍保留在原数据目录。
+独立二进制未显式指定 `-resource-root` 时，会把内嵌页面恢复到 `resource/.web-assets/v<版本>/<内容指纹>`。版本或内嵌页面内容变化时，程序使用新的缓存目录。数据库、头像和二维码仍保留在原数据目录。
 
 v0.2.25 起，Windows、Linux、macOS 原生程序会自动加载程序旁的 `.env`（没有才查当前工作目录）。完整包内的 `.env.example` 可复制后使用，独立二进制用户也可自行创建；支持 `-env-file` 指定文件。进程环境和显式启动参数优先，详细规则见[配置文档](configuration.md#配置方式)。
 

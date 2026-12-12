@@ -2,9 +2,13 @@ package httpapi
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	embeddedresource "yyb_go/resource"
 )
 
 func TestEnsureResourcesRestoresEmbeddedWebAssetsWithoutOverwriting(t *testing.T) {
@@ -68,5 +72,54 @@ func TestStandaloneWebAssetsUseVersionedDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "db")); err != nil {
 		t.Fatalf("runtime database directory moved: %v", err)
+	}
+}
+
+func TestStandaloneScanIgnoresLegacyAssetsFromSameVersion(t *testing.T) {
+	const release = "0.3.20"
+	root := t.TempDir()
+	legacyTemplates := filepath.Join(root, ".web-assets", "v"+release, "templates")
+	if err := os.MkdirAll(legacyTemplates, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyScan := filepath.Join(legacyTemplates, "scan.html")
+	stalePage := []byte("<!doctype html><title>Previous scan page</title>")
+	if err := os.WriteFile(legacyScan, stalePage, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dbDir := filepath.Join(root, "db")
+	if err := os.MkdirAll(dbDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	savedDB := []byte("existing account database")
+	if err := os.WriteFile(filepath.Join(dbDir, DefaultDBFilename), savedDB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ensureResourcesVersion(root, true, release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DB != dbDir {
+		t.Fatalf("database directory = %q, want %q", res.DB, dbDir)
+	}
+	if got, err := os.ReadFile(filepath.Join(res.DB, DefaultDBFilename)); err != nil || !bytes.Equal(got, savedDB) {
+		t.Fatalf("account database changed: %v", err)
+	}
+
+	embeddedScan, err := embeddedresource.WebAssets.ReadFile("templates/scan.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPage := bytes.ReplaceAll(embeddedScan, []byte("__YYB_PC_LOGIN_ENABLED__"), []byte("false"))
+	app := &App{resources: res}
+	recorder := httptest.NewRecorder()
+	app.handleScan(recorder, httptest.NewRequest(http.MethodGet, "/scan", nil))
+	if recorder.Code != http.StatusOK || !bytes.Equal(recorder.Body.Bytes(), wantPage) {
+		t.Fatalf("GET /scan returned status %d without the current embedded scan page", recorder.Code)
+	}
+	if got, err := os.ReadFile(legacyScan); err != nil || !bytes.Equal(got, stalePage) {
+		t.Fatalf("legacy cache required for rollback changed: %v", err)
 	}
 }
