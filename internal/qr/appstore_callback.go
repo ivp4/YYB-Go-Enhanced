@@ -6,7 +6,22 @@ import (
 	"log"
 	"net/http"
 	"strings"
+
+	"yyb_go/internal/protocol"
 )
+
+// The HTTP client can include the OAuth code or redirect URL in a transport
+// error. Keep the cause available for classification, outside the error text.
+type appstoreOAuthRequestError struct{ cause error }
+
+func (e appstoreOAuthRequestError) Error() string {
+	if protocol.IsTimeoutError(e.cause) || strings.Contains(strings.ToLower(e.cause.Error()), "timeout") {
+		return "OAuth callback request timeout"
+	}
+	return "OAuth callback request failed"
+}
+
+func (e appstoreOAuthRequestError) Unwrap() error { return e.cause }
 
 // AppstoreOAuthCallbackError describes a completed callback whose cookie jar
 // did not yield the required credentials. It contains no credential values.

@@ -444,7 +444,7 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 		client.Transport = trace
 		resp, err := client.Do(req)
 		if err != nil {
-			return protocol.LoginBufferResult{}, err
+			return protocol.LoginBufferResult{}, appstoreOAuthRequestError{cause: err}
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()

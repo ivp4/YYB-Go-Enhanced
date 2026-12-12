@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -156,6 +157,32 @@ func TestAppstoreLoginBufferRetrySkipsCompletedOAuthExchange(t *testing.T) {
 	}
 	if oauthRequests != 1 || ticketRequests != 2 {
 		t.Fatalf("OAuth requests = %d, ticket requests = %d; want 1 and 2", oauthRequests, ticketRequests)
+	}
+}
+
+func TestAppstoreCallbackTransportErrorRedactsURLAndKeepsTimeout(t *testing.T) {
+	const privateCode = "synthetic-private-oauth-code"
+	const privateURL = "https://callback-proxy.example.test/failure?detail=synthetic-private-query"
+	session := &Session{
+		Product:       "appstore",
+		AuthorizeCode: privateCode,
+		Status:        "authorized",
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Query().Get("code") != privateCode {
+				t.Fatal("callback did not send the synthetic authorization code")
+			}
+			return nil, &url.Error{Op: "proxy", URL: privateURL, Err: context.DeadlineExceeded}
+		})},
+	}
+
+	_, err := (&Client{}).GetLoginBuffer(context.Background(), session)
+	if !errors.Is(err, context.DeadlineExceeded) || !protocol.IsTimeoutError(err) {
+		t.Fatalf("callback error = %v, want a classified context deadline", err)
+	}
+	for _, private := range []string{privateCode, "callback-proxy.example.test", "synthetic-private-query"} {
+		if strings.Contains(err.Error(), private) {
+			t.Errorf("callback error exposed synthetic private data %q", private)
+		}
 	}
 }
 
