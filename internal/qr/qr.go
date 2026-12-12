@@ -446,16 +446,13 @@ func (c *Client) GetLoginBuffer(ctx context.Context, sess *Session) (protocol.Lo
 		if err != nil {
 			return protocol.LoginBufferResult{}, appstoreOAuthRequestError{cause: err}
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
 		creds, missing := credentialsFromJar(sess.Jar, req.URL)
-		trace.report(resp.StatusCode, missing)
-		if missing != nil {
-			if missing.Denied() {
+		if callbackErr := trace.finish(resp, missing); callbackErr != nil {
+			if callbackErr.Denied() {
 				// Keep the first denial for this single-use authorization code.
-				sess.authError = missing
+				sess.authError = callbackErr
 			}
-			return protocol.LoginBufferResult{}, missing
+			return protocol.LoginBufferResult{}, callbackErr
 		}
 		// Ticket retrieval can be retried without exchanging the single-use OAuth code again.
 		sess.Credentials = &creds

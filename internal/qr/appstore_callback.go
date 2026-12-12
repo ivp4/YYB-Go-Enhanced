@@ -3,6 +3,7 @@ package qr
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -23,16 +24,23 @@ func (e appstoreOAuthRequestError) Error() string {
 
 func (e appstoreOAuthRequestError) Unwrap() error { return e.cause }
 
-// AppstoreOAuthCallbackError describes a completed callback whose cookie jar
-// did not yield the required credentials. It contains no credential values.
+// AppstoreOAuthCallbackError describes a denied callback or missing cookies.
+// It contains no credential values or untrusted response text.
 type AppstoreOAuthCallbackError struct {
 	StatusCode         int                `json:"http_status"`
+	UpstreamCode       int                `json:"upstream_code,omitempty"`
 	OpenIDPresent      bool               `json:"openid_present"`
 	AccessTokenPresent bool               `json:"accesstoken_present"`
 	Responses          []appstoreOAuthHop `json:"responses"`
 }
 
 func (e *AppstoreOAuthCallbackError) Error() string {
+	if e.UpstreamCode == -107 {
+		return fmt.Sprintf("OAuth callback denied (HTTP %d, -107 RC_NO_AUTH_ERR)", e.StatusCode)
+	}
+	if e.Denied() && e.OpenIDPresent && e.AccessTokenPresent {
+		return fmt.Sprintf("OAuth callback denied (HTTP %d)", e.StatusCode)
+	}
 	return fmt.Sprintf("OAuth callback did not set required cookies (HTTP %d)", e.StatusCode)
 }
 
@@ -94,9 +102,37 @@ func (t *appstoreOAuthTrace) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
-func (t *appstoreOAuthTrace) report(status int, missing *AppstoreOAuthCallbackError) {
+// Only recognize the exact refusal observed in the Windows login window.
+// Never forward a response body, arbitrary message, or number from a redirect.
+func (t *appstoreOAuthTrace) denialCode(resp *http.Response) int {
+	if resp.Request == nil || resp.Request.URL == nil {
+		return 0
+	}
+	u := resp.Request.URL
+	if u.Scheme != "https" || u.Host != t.callbackHost || u.Path != t.callbackPath {
+		return 0
+	}
+	const limit = 4096
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(data) > limit {
+		return 0
+	}
+	var reply struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if json.Unmarshal(data, &reply) == nil && reply.Code == -107 && reply.Msg == "RC_NO_AUTH_ERR" {
+		return -107
+	}
+	return 0
+}
+
+// finish owns the final response body. Explicit denials take precedence over
+// any cookies that might already be present in the session.
+func (t *appstoreOAuthTrace) finish(resp *http.Response, missing *AppstoreOAuthCallbackError) *AppstoreOAuthCallbackError {
+	defer resp.Body.Close()
 	result := AppstoreOAuthCallbackError{
-		StatusCode:         status,
+		StatusCode:         resp.StatusCode,
 		OpenIDPresent:      true,
 		AccessTokenPresent: true,
 		Responses:          t.responses,
@@ -104,9 +140,17 @@ func (t *appstoreOAuthTrace) report(status int, missing *AppstoreOAuthCallbackEr
 	if missing != nil {
 		result.OpenIDPresent = missing.OpenIDPresent
 		result.AccessTokenPresent = missing.AccessTokenPresent
-		*missing = result
+	}
+	if result.Denied() {
+		result.UpstreamCode = t.denialCode(resp)
+	} else {
+		_, _ = io.Copy(io.Discard, resp.Body)
 	}
 	if diagnostic, err := json.Marshal(result); err == nil {
 		log.Printf("qr: appstore OAuth callback %s", diagnostic)
 	}
+	if missing != nil || result.Denied() {
+		return &result
+	}
+	return nil
 }

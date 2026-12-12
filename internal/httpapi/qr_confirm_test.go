@@ -10,7 +10,7 @@ import (
 )
 
 func TestAppstoreCallbackDenialStopsClientRetries(t *testing.T) {
-	err := &qr.AppstoreOAuthCallbackError{StatusCode: http.StatusForbidden, OpenIDPresent: true}
+	err := &qr.AppstoreOAuthCallbackError{StatusCode: http.StatusForbidden, UpstreamCode: -107, OpenIDPresent: true}
 	for _, scanOnly := range []bool{false, true} {
 		out := httptest.NewRecorder()
 		writeLoginBufferNotReady(out, err, scanOnly)
@@ -27,7 +27,7 @@ func TestAppstoreCallbackDenialStopsClientRetries(t *testing.T) {
 		if out.Code != http.StatusConflict || body.Code != http.StatusConflict || body.Data.Retryable == nil || *body.Data.Retryable {
 			t.Fatalf("expected an HTTP 409 that explicitly stops retries (scanOnly=%t)", scanOnly)
 		}
-		if result := body.Data.OAuthCallback; result.StatusCode != http.StatusForbidden || !result.OpenIDPresent || result.AccessTokenPresent {
+		if result := body.Data.OAuthCallback; result.StatusCode != http.StatusForbidden || result.UpstreamCode != -107 || !result.OpenIDPresent || result.AccessTokenPresent {
 			t.Fatalf("incorrect callback metadata (scanOnly=%t)", scanOnly)
 		}
 	}

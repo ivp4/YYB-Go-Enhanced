@@ -6,7 +6,7 @@ const {chromium} = require('playwright');
 
 const resource = path.join(__dirname, '../resource');
 const qr = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>';
-async function check(browser, link, multi, status) {
+async function check(browser, link, multi, status, upstreamCode) {
   const page = await browser.newPage({viewport: {width: 390, height: 900}});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -28,7 +28,7 @@ async function check(browser, link, multi, status) {
     if (pathname.endsWith('/poll')) return ok({status: pathname.endsWith('/appstore/poll') ? 'authorized' : 'pending'});
     if (pathname.endsWith('/confirm')) {
       confirms++;
-      const data = {retryable: false, oauth_callback: {http_status: status}};
+      const data = {retryable: false, oauth_callback: {http_status: status, upstream_code: upstreamCode}};
       return route.fulfill({status: 409, json: {code: 409, msg: 'buffer not ready: OAuth callback did not set required cookies', data}});
     }
     return ok({});
@@ -41,6 +41,7 @@ async function check(browser, link, multi, status) {
   const text = await message.innerText();
   assert.match(text, new RegExp(`微信已确认授权.*应用宝.*HTTP ${status}.*未保存账号`));
   assert.doesNotMatch(text, /重新生成|buffer not ready/);
+  assert.equal(text.includes('-107 RC_NO_AUTH_ERR'), upstreamCode === -107);
   assert.deepEqual(await page.evaluate(() => {
     const error = {status: 409, data: {retryable: false, oauth_callback: {http_status: 403}}};
     return [scanDenialMessage(error, {city_code: 'demo'}), scanDenialMessage({status: 409, data: null}),
@@ -54,7 +55,7 @@ async function check(browser, link, multi, status) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.YYB_TEST_CHROME});
   try {
-    await Promise.all([check(browser, false, false, 403), check(browser, false, true, 401),
+    await Promise.all([check(browser, false, false, 403, -107), check(browser, false, true, 401),
       check(browser, true, false, 401), check(browser, true, true, 403)]);
     console.log('PASS callback denials on console and link pages, single and multi channel');
   } finally { await browser.close(); }

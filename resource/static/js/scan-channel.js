@@ -15,9 +15,11 @@
   window.scanDenialMessage = (error, region) => {
     // Regional links deliberately show the server's generic proxy message.
     if (region || error.status !== 409 || error.data?.retryable !== false) return '';
-    const status = error.data.oauth_callback?.http_status;
+    const callback = error.data.oauth_callback;
+    const status = callback?.http_status;
     if (status !== 401 && status !== 403) return '';
-    return `微信已确认授权，但应用宝拒绝了登录回调（HTTP ${status}）。本次未保存账号，已停止自动重试。`;
+    const detail = callback.upstream_code === -107 ? '，-107 RC_NO_AUTH_ERR' : '';
+    return `微信已确认授权，但应用宝拒绝了登录回调（HTTP ${status}${detail}）。本次未保存账号，已停止自动重试。`;
   };
   window.scanChannelName = product => info(product)?.name || (product ? String(product) : 'YYB');
   window.scanChannelBadge = product => info(product)?.badge || 'yyb';
