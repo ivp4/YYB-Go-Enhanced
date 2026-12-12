@@ -12,6 +12,13 @@
   ];
   const info = product => channels.find(item => item.id === (product || 'appstore'));
   window.scanChannels = () => channels.slice();
+  window.scanDenialMessage = (error, region) => {
+    // Regional links deliberately show the server's generic proxy message.
+    if (region || error.status !== 409 || error.data?.retryable !== false) return '';
+    const status = error.data.oauth_callback?.http_status;
+    if (status !== 401 && status !== 403) return '';
+    return `微信已确认授权，但应用宝拒绝了登录回调（HTTP ${status}）。本次未保存账号，已停止自动重试。`;
+  };
   window.scanChannelName = product => info(product)?.name || (product ? String(product) : 'YYB');
   window.scanChannelBadge = product => info(product)?.badge || 'yyb';
   window.scanChannelOrder = product => Math.max(0, channels.findIndex(item => item.id === (product || 'appstore')));

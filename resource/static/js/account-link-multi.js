@@ -63,7 +63,7 @@ window.AccountLinkMulti = (() => {
       else { message(card, '二维码已过期，可重新生成', 'error'); card.qr.textContent = '二维码不可用'; retry = false; }
     } catch (error) {
       if (closed || generation !== card.generation || error.name === 'AbortError') return;
-      message(card, error.message, 'error');
+      message(card, scanDenialMessage(error, region) || error.message, 'error');
       if (error.data?.identity_confirmation_required) {
         card.qr.textContent = '✓ 微信已授权，无需重新扫码'; message(card, error.message);
         card.identityButton.hidden = false; card.root.dataset.state = 'identity-confirmation';

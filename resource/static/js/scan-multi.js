@@ -214,7 +214,7 @@
           return;
         }
         this.qr.classList.remove('waiting');
-        this.state('error', `保存账号失败：${error.message}，请重新生成二维码`);
+        this.state('error', scanDenialMessage(error) || `保存账号失败：${error.message}，请重新生成二维码`);
       }
     }
   }
