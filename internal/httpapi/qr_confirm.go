@@ -27,10 +27,25 @@ func writeLoginBufferNotReady(w http.ResponseWriter, err error, scanOnly bool) {
 		writeError(w, http.StatusConflict, message)
 		return
 	}
+	reason := "oauth_callback_missing_cookies"
+	if callback.Denied() {
+		// Older callers treat the "buffer not ready" prefix as a retry signal.
+		// Never send it when the callback explicitly refused authorization.
+		reason = "oauth_callback_denied"
+		message = callback.Error()
+		if scanOnly {
+			message = "地区代理授权未通过"
+		}
+	}
 	writeRawJSON(w, http.StatusConflict, apiEnvelope{
 		Code: http.StatusConflict,
 		Msg:  message,
-		Data: map[string]any{"retryable": !callback.Denied(), "oauth_callback": callback},
+		Data: map[string]any{
+			"upstream_stage": "oauth_callback",
+			"reason":         reason,
+			"retryable":      !callback.Denied(),
+			"oauth_callback": callback,
+		},
 	})
 }
 

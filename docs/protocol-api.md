@@ -192,9 +192,12 @@ v0.2.27 已修复操作名错误，当前版本包含修复。早期 #8 中缺�
 | `404` | 路径或大小写不匹配 |
 | `405` | HTTP 方法错误，应使用 `POST` |
 | `401` | 协议令牌缺失、错误，或调用了需网页登录的管理接口 |
-| `409` | 账号状态或同账号会话冲突，检查账号是否完成扫码和目标小程序授权 |
+| 扫码确认 `/confirm` 返回 `409` | 先检查 `data.retryable`。为 `false` 时，停止重试本次确认 |
+| 其他接口返回 `409` | 检查账号状态、同账号会话冲突和目标小程序授权 |
 | `502` | 上游协议、网络、代理或微信服务调用失败 |
 | `payload is required` | 兼容转发接口缺少真实 `operateWxData` 请求体 |
 | `PCMgr GetLoginBuffer rejected: code=1` | `20138` 取票据失败，具体小程序 API 尚未发出；当前亦有官方 DLL 同样拒绝的样本，不因每次调用反复换 key 或直接清空账号。需核对该渠道小程序授权 |
+
+扫码确认返回 `data.upstream_stage=oauth_callback` 时，应用宝登录回调尚未完成，账号未保存。若 `data.reason=oauth_callback_denied`，回调已返回 HTTP 401 或 403，可在 `data.oauth_callback.http_status` 查看。此时 `msg` 不再以 `buffer not ready` 开头。若 `reason=oauth_callback_missing_cookies`，仅说明未取得所需 Cookie。旧版本只有缺少 Cookie 的提示时，无法据此推断上游 HTTP 状态或业务码。
 
 排错时先在调用脚本所在容器执行最小 `curl`，再检查反向代理和面板日志，避免把网页登录页误判为协议响应。

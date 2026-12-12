@@ -13,6 +13,7 @@ func wxAliasOperation(summary, requestSchema, responseSchema string) map[string]
 }
 
 func newOpenAPISpec() map[string]any {
+	const confirmConflict = "扫码确认未完成。若 data.reason 为 oauth_callback_denied，应用宝回调已拒绝授权。data.retryable 为 false 时停止重试本次确认。"
 	spec := map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
@@ -121,6 +122,7 @@ func newOpenAPISpec() map[string]any {
 					nil,
 					defaulted(map[string]any{
 						"200": jsonResponse("已保存的账号信息。", refSchema("AccountPublic")),
+						"409": jsonErrorResponse(confirmConflict),
 					}),
 				),
 			},
@@ -190,7 +192,7 @@ func newOpenAPISpec() map[string]any {
 					"确认一次性授权并更新或新增账号",
 					[]map[string]any{pathStringParam("token", "随机不可逆 bearer token。"), pathStringParam("session_id", "二维码会话 ID。")},
 					nil,
-					defaulted(map[string]any{"200": jsonResponse("保存后的账号。", refSchema("AccountPublic"))}),
+					defaulted(map[string]any{"200": jsonResponse("保存后的账号。", refSchema("AccountPublic")), "409": jsonErrorResponse(confirmConflict)}),
 				),
 			},
 			"/account-link/{token}/meta": map[string]any{
@@ -508,7 +510,7 @@ func newOpenAPISpec() map[string]any {
 			},
 			"/wx/qrcodeauth/{session_id}/confirm": map[string]any{
 				"post": openAPIOperation([]string{"qr"}, "确认兼容二维码授权", []map[string]any{pathStringParam("session_id", "二维码会话 ID。")}, nil,
-					defaulted(map[string]any{"200": jsonResponse("已保存的账号。", refSchema("AccountPublic"))})),
+					defaulted(map[string]any{"200": jsonResponse("已保存的账号。", refSchema("AccountPublic")), "409": jsonErrorResponse(confirmConflict)})),
 			},
 			"/wxapp/getPhoneNumber": map[string]any{
 				"post": openAPIOperation(

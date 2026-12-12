@@ -29,7 +29,9 @@ async function check(browser, link, multi, status, upstreamCode) {
     if (pathname.endsWith('/confirm')) {
       confirms++;
       const data = {retryable: false, oauth_callback: {http_status: status, upstream_code: upstreamCode}};
-      return route.fulfill({status: 409, json: {code: 409, msg: 'buffer not ready: OAuth callback did not set required cookies', data}});
+      // Cover both the previous diagnostic build and the terminal denial response.
+      const msg = multi ? 'buffer not ready: OAuth callback did not set required cookies' : `OAuth callback denied (HTTP ${status})`;
+      return route.fulfill({status: 409, json: {code: 409, msg, data}});
     }
     return ok({});
   });

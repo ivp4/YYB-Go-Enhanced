@@ -38,7 +38,7 @@ func (e *AppstoreOAuthCallbackError) Error() string {
 	if e.UpstreamCode == -107 {
 		return fmt.Sprintf("OAuth callback denied (HTTP %d, -107 RC_NO_AUTH_ERR)", e.StatusCode)
 	}
-	if e.Denied() && e.OpenIDPresent && e.AccessTokenPresent {
+	if e.Denied() {
 		return fmt.Sprintf("OAuth callback denied (HTTP %d)", e.StatusCode)
 	}
 	return fmt.Sprintf("OAuth callback did not set required cookies (HTTP %d)", e.StatusCode)
